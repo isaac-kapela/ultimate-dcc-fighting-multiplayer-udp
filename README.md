@@ -64,6 +64,8 @@ godot --headless --path . -- --servidor --perda=0.2 --latencia=50
 ```
 
 ### Teste automático
+Num clone novo, rode o `--import` antes. Se ele fechar com erro na primeira vez, rode de novo: o Godot às vezes
+cai na primeira importação de um projeto, e na segunda termina normalmente.
 ```bash
 godot --headless --path . --import          # só na primeira vez: registra as classes novas
 godot --headless --path . -s res://testes/teste_rede.gd
