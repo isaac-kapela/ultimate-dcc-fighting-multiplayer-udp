@@ -24,6 +24,8 @@ implementada por nós. Não usamos ENet nem o `MultiplayerAPI` da Godot.
 A especificação completa do protocolo, com o formato byte a byte de cada mensagem, está em
 [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
 
+O relatório do trabalho está em [`RELATORIO.pdf`](RELATORIO.pdf).
+
 ---
 
 ## 🏗️ Arquitetura
