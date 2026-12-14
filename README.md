@@ -1,105 +1,180 @@
-# 🥊 Ultimate DCC Fighting
+# 🥊 Ultimate DCC Fighting: multijogador em rede local com UDP
 
-![Godot Engine](https://img.shields.io/badge/Godot-4.x-478CBF?style=for-the-badge&logo=godot-engine&logoColor=white)
+![Godot Engine](https://img.shields.io/badge/Godot-4.7-478CBF?style=for-the-badge&logo=godot-engine&logoColor=white)
+![Protocolo](https://img.shields.io/badge/Protocolo-UDP-2E7D32?style=for-the-badge)
 ![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)
-![Status](https://img.shields.io/badge/Status-Em%20Desenvolvimento-orange?style=for-the-badge)
 
-Um jogo de luta 2D arcade inspirado em clássicos como **MUGEN** e **Street Fighter**, desenvolvido na **Godot Engine**. O elenco coloca os icônicos professores do **Departamento de Ciência da Computação (DCC)** em combates frenéticos, cada um equipado com habilidades especiais únicas e temáticas!
+**Trabalho Final** da disciplina de **Redes de Computadores** do DCC/UFJF.
 
----
-
-## 🎯 Objetivo do Trabalho
-
-Este projeto é o **Trabalho 2** desenvolvido para a disciplina de desenvolvimento de jogos do DCC/UFJF. O objetivo é aplicar na prática os recursos da **Godot Engine** vistos em aula (cenas e nós, sinais, containers e temas de interface, animações, autoloads e física 2D) na construção de um jogo completo: menu inicial, seleção de personagens, combate entre dois jogadores no mesmo teclado, tela de fim de luta com revanche, instruções e créditos.
+Partimos do jogo de luta 2D **Ultimate DCC Fighting**, feito em Godot, que só permitia dois jogadores no mesmo
+teclado. Neste trabalho, ele passou a ser jogado por **dois jogadores em computadores diferentes da mesma rede
+local**. Para isso, criamos um **protocolo de aplicação próprio sobre UDP**, com uma camada de confiabilidade
+implementada por nós. Não usamos ENet nem o `MultiplayerAPI` da Godot.
 
 ---
 
-## 🎮 Elenco de Lutadores
+## 🎯 Objetivos do trabalho
 
-Todos os personagens compartilham os movimentos básicos (andar, pular, soco e chute), mas possuem atributos balanceados individualmente e ataques especiais exclusivos:
+| Tópico proposto | Como foi atendido |
+| :--- | :--- |
+| Implementar o protocolo UDP | Protocolo binário com cabeçalho de 12 bytes e 20 tipos de mensagem, enviado por sockets UDP (`PacketPeerUDP`). |
+| Fazer a correta comunicação das portas | O servidor escuta na porta fixa 7777, cada cliente usa uma porta escolhida pelo sistema, e o servidor identifica cada jogador pelo par **IP:porta** de origem. |
+| Adaptar o UDP para garantir confiabilidade | Confirmações seletivas, reenvio com tempo calculado pelo RTT, entrega em ordem, descarte de duplicatas e detecção de queda, aplicados só às mensagens importantes. |
 
-| Professor | Especial | Estilo de Golpe |
+A especificação completa do protocolo, com o formato byte a byte de cada mensagem, está em
+[`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
+
+---
+
+## 🏗️ Arquitetura
+
+Usamos uma arquitetura **cliente-servidor com servidor autoritativo**: só o servidor simula a luta e decide
+posição, acertos, dano, vida e K.O. Os clientes enviam apenas os botões pressionados e desenham o estado que
+recebem. Assim os dois jogadores sempre veem a mesma luta e nenhum cliente consegue enviar um resultado falso.
+
+```
+ Cliente A                       Servidor dedicado (o próprio jogo, sem janela)            Cliente B
+ porta escolhida                 porta UDP 7777, um socket para todos                      porta escolhida
+ pelo sistema                    sessões por IP:porta · salas · luta autoritativa          pelo sistema
+
+ teclado ── INPUT 60/s ──────►   aplica os comandos de cada jogador a cada quadro   ◄────── INPUT 60/s ── teclado
+ tela   ◄── SNAPSHOT 30/s ────   envia o estado completo da luta                    ──── SNAPSHOT 30/s ──► tela
+```
+
+O servidor é o mesmo executável do jogo rodando com `--headless -- --servidor`, então a lógica de luta é
+reaproveitada sem reescrever nada. Cada sala roda a sua luta num `SubViewport` com física própria, para que
+salas diferentes não interfiram entre si.
+
+### Protocolo
+
+Todo pacote começa com este cabeçalho (números em little endian):
+
+| Bytes | Campo | Função |
+| :---: | :--- | :--- |
+| 0–1 | `magic` | Valor fixo `0xDCC1`. Pacotes com outro valor são descartados. |
+| 2 | `opcode` | Tipo da mensagem. |
+| 3 | `flags` | Bit 0: `ack` válido. Bit 1: mensagem confiável. |
+| 4–5 | `seq` | Número de sequência do pacote. |
+| 6–7 | `ack` | Maior `seq` recebido do outro lado. |
+| 8–11 | `ack_bits` | Quais dos 32 pacotes anteriores ao `ack` também chegaram. |
+| 12–13 | `id_msg` | Só em mensagens confiáveis: número da mensagem. |
+
+| Grupo | Mensagens | Entrega |
 | :--- | :--- | :--- |
-| **Caniato** | 🤖 **Ataque Robótico** | Lança robô que voa em direção ao oponente. |
-| **Stroele** | 🪑 **Cadeirada Brutal** | Arremessa um banco de dados brutal em seu oponente. |
-| **Knop** | ⚡ **Feixe de Energia** | Dispara um /div na tentativa de prender o oponente em uma Position:Fixed. |
-| **Gleiph** | ☕ **Java** | Arremessa uma caneca de café fresquinho da ilha Java. |
+| Conexão | CONNECT, ACCEPT, REJECT, DISCONNECT, PING, PONG, ACK | ACCEPT confiável; CONNECT repetido até a resposta |
+| Salas | LIST_ROOMS, ROOM_LIST, CREATE_ROOM, JOIN_ROOM, LEAVE_ROOM, ROOM_STATE, SELECT_CHAR, ERROR | Todas confiáveis |
+| Luta | MATCH_START, INPUT, SNAPSHOT, EVENT, MATCH_END | Início e fim confiáveis; INPUT, SNAPSHOT e EVENT sem reenvio |
+
+### Confiabilidade (o "UDP adaptado")
+
+- **Confirmação seletiva:** todo pacote leva `ack` e `ack_bits` e confirma até 33 pacotes do outro lado.
+- **Reenvio:** mensagens confiáveis não confirmadas a tempo são reenviadas. O tempo limite é
+  `1,5 × RTT + 20 ms`, entre 50 e 1000 ms, com o RTT medido por média móvel.
+- **Ordem e duplicatas:** as mensagens confiáveis são entregues na ordem; as repetidas são descartadas.
+- **Keepalive e queda:** sem tráfego por 100 ms, a sessão envia um ACK. Depois de 5 s sem receber nada,
+  ou de 30 tentativas sem confirmação, a conexão é encerrada.
+- **Tempo real sem reenvio:** cada INPUT repete os comandos dos últimos 8 quadros, e cada SNAPSHOT traz o
+  estado completo. Assim, um pacote perdido é coberto pelo seguinte sem esperar reenvio.
+
+### Cliente: predição e interpolação
+
+- **Predição:** o lutador do próprio jogador se move na hora, sem esperar o servidor.
+- **Reconciliação:** cada SNAPSHOT diz qual foi o último comando aplicado e onde o lutador estava. A diferença
+  para a posição prevista é corrigida aos poucos (25% por snapshot).
+- **Interpolação:** o adversário é desenhado cerca de 67 ms no passado, entre dois snapshots, para o movimento
+  ficar suave mesmo com pacotes chegando de forma irregular.
+
+O consumo é de cerca de **3,2 KB/s** de envio e **2,5 KB/s** de recebimento por jogador.
 
 ---
 
-## ⚔️ Mecânicas de Combate
+## 🚀 Como executar
 
-* **Sistema de Combos (Janela de `0.35s`):** Acertar golpes em sequência permite encadear finalizadores com multiplicador de **1.2x de dano**:
-  * `Soco > Soco > Soco`: Sequência rápida com dano focado no último golpe.
-  * `Soco > Soco > Chute`: Controle de espaço que aplica *knockback* e afasta o adversário.
-* **Barra de Especial (Meter):** Enche progressivamente durante a luta e libera o ataque especial ao atingir **100%**. Para equilibrar a disputa, o lutador que recebe dano carrega a barra **1,1x (10%) mais rápido** do que quem está batendo.
+Requisitos: **Godot 4.7** e dois computadores na mesma rede (ou duas janelas do jogo no mesmo computador).
 
----
+```bash
+git clone https://github.com/isaac-kapela/ultimate-dcc-fighting-multiplayer-udp.git
+cd ultimate-dcc-fighting-multiplayer-udp
+godot --headless --path . --import
+```
 
-## 🌐 Multiplayer em rede local (UDP)
+Se o `--import` fechar com erro na primeira vez, rode de novo: o Godot às vezes cai na primeira importação de um
+projeto recém-clonado, e na segunda termina normalmente. Depois, abra o projeto no editor e execute (F5).
 
-Dois jogadores em computadores diferentes da mesma rede. Protocolo binário próprio sobre **UDP**,
-com uma camada de confiabilidade implementada no projeto (sem ENet e sem o `MultiplayerAPI` da Godot).
-Especificação completa: [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
+### Jogando em rede
+1. Num computador: **Jogar Online → Criar servidor aqui**. O jogo abre o servidor em segundo plano na porta
+   UDP 7777 e mostra os IPs da máquina.
+2. No outro: **Jogar Online**, digite o IP mostrado e clique em **Conectar**.
+3. Um jogador cria a sala, o outro entra, e os dois escolhem o personagem e clicam em **PRONTO**.
+4. Na luta, os dois usam os controles do Player 1: **W A S D** para mover e pular, **C** soco, **V** chute e
+   **X** especial. O ping aparece no canto inferior direito.
 
-### Como jogar
-1. Num computador: **Jogar Online → Criar servidor aqui**. O jogo abre um servidor dedicado em segundo plano
-   (o mesmo executável, sem janela) na porta UDP 7777 e mostra os IPs da máquina.
-2. No outro: **Jogar Online**, digitar o IP mostrado e **Conectar**.
-3. Um cria a sala, o outro entra, os dois escolhem o personagem e apertam **PRONTO**.
-4. Na luta, cada um usa os controles do Player 1 (**WASD**, **C** soco, **V** chute, **X** especial).
-   O ping aparece no canto inferior direito.
-
-Firewall: liberar a porta no computador do servidor (`sudo ufw allow 7777/udp` no Linux;
-no Windows, permitir o jogo quando o aviso aparecer).
+**Firewall:** libere a porta no computador do servidor (`sudo ufw allow 7777/udp` no Linux; no Windows, permita
+o acesso quando o aviso aparecer).
 
 ### Servidor dedicado (sem janela)
 ```bash
-# pelo editor/projeto
 godot --headless --path . -- --servidor --porta=7777
-# pelo executável exportado
-./build/ultimate_dcc_fighting_.x86_64 --headless -- --servidor --porta=7777
-# simulando rede ruim, para testar a confiabilidade
+# simulando uma rede ruim, para testar a confiabilidade
 godot --headless --path . -- --servidor --perda=0.2 --latencia=50
 ```
 
-### Teste automático
-Num clone novo, rode o `--import` antes. Se ele fechar com erro na primeira vez, rode de novo: o Godot às vezes
-cai na primeira importação de um projeto, e na segunda termina normalmente.
+---
+
+## 🧪 Testes automáticos
+
 ```bash
-godot --headless --path . --import          # só na primeira vez: registra as classes novas
 godot --headless --path . -s res://testes/teste_rede.gd
 godot --headless --path . -s res://testes/teste_cliente.gd
 godot --headless --path . -s res://testes/teste_combate.gd
 ```
-`teste_rede` testa a codificação de todas as mensagens, a entrega confiável de 100 mensagens com 30% de perda e uma
-partida completa contra o servidor (conexão, sala, seleção, input aplicado, desconexão).
 
-`teste_cliente` roda o cliente do jogo de verdade (autoload `Rede`, cena da luta, predição e interpolação) contra o
-servidor com 40 ms de latência e 5% de perda: confere que o lutador local anda na hora, que a posição bate com a do
-servidor, que o adversário se move sem tremer e que a desistência do outro jogador encerra a partida.
+| Teste | O que verifica |
+| :--- | :--- |
+| `teste_rede` | Codificação de todas as mensagens; 100 mensagens confiáveis entregues em ordem e sem duplicatas com 30% de perda; partida completa contra o servidor (conexão, sala, escolha de personagem, comandos aplicados, desistência). |
+| `teste_cliente` | O jogo real conectado ao servidor com 40 ms de latência e 5% de perda: predição do lutador local, posição igual à do servidor e movimento suave do adversário. |
+| `teste_combate` | Luta completa pela rede: dano, barra de especial, sons, lutador atordoado seguindo o servidor, projétil do especial e fim por K.O. |
 
-`teste_combate` testa a luta pela rede: socos tirando vida do adversário, especial enchendo, sons chegando por `EVENT`,
-o lutador local seguindo o servidor enquanto está atordoado, o projétil do especial aparecendo na tela e o fim por K.O.
+---
 
-### Organização do código
-| Papel | Arquivos |
-|---|---|
-| Protocolo e servidor | `scripts/rede/protocolo.gd`, `scripts/rede/sessao_udp.gd`, `scripts/rede/transporte_udp.gd`, `scripts/servidor/` |
-| Cliente Godot | `scripts/rede/gerenciador_rede.gd` (autoload `Rede`), `scripts/rede/cliente_partida.gd` (predição e interpolação), `scripts/ui/rede/` e `scenes/rede/` (telas) |
-| Gameplay | `scripts/entrada/` (input separado das ações), `scripts/fighter.gd` (modos LOCAL, SERVIDOR, PREDITO, MARIONETE), `scripts/main_game.gd` |
+## 📁 Organização do código
+
+| Parte | Arquivos |
+| :--- | :--- |
+| Protocolo e transporte | `scripts/rede/protocolo.gd` (mensagens), `scripts/rede/sessao_udp.gd` (confiabilidade), `scripts/rede/transporte_udp.gd` (socket UDP) |
+| Servidor | `scripts/servidor/servidor.gd` (sessões e salas), `scripts/servidor/sala_servidor.gd` (luta autoritativa) |
+| Cliente | `scripts/rede/gerenciador_rede.gd` (autoload `Rede`), `scripts/rede/cliente_partida.gd` (predição e interpolação), `scripts/ui/rede/` e `scenes/rede/` (telas) |
+| Adaptações no jogo | `scripts/entrada/` (comandos vindos do teclado ou da rede), `scripts/fighter.gd`, `scripts/main_game.gd` |
+| Documentação e testes | `docs/PROTOCOLO.md`, `testes/` |
+
+---
+
+## 🎮 O jogo
+
+Jogo de luta 2D em que os lutadores são professores do DCC, cada um com um ataque especial:
+
+| Professor | Especial |
+| :--- | :--- |
+| **Caniato** | 🤖 Ataque Robótico |
+| **Stroele** | 🪑 Cadeirada Brutal |
+| **Knop** | ⚡ Feixe de Energia |
+| **Gleiph** | ☕ Java |
+
+Golpes em sequência formam combos com finalizador (1,2× de dano), e a barra de especial enche durante a luta.
+O modo de dois jogadores no mesmo teclado continua disponível.
 
 ---
 
 ## 👥 Equipe
 
-Nina Aguiar · Gustavo Bersan · Ítalo Fagundes · Arthur Marques
-
-Agradecimentos aos professores Caniato, Gleiph, Victor e Igor.
+- **Isaac Kapela**
+- **João Pinheiro Hara**
+- **Arthur de Souza Marques**
 
 ---
 
 ## 🎵 Créditos
 
+* **Jogo base:** Ultimate DCC Fighting, de Nina Aguiar, Gustavo Bersan, Ítalo Fagundes e Arthur Marques.
 * **Músicas e efeitos sonoros:** [Pixabay](https://pixabay.com/pt/sound-effects/search/game%20menu%20mortal%20kombat/) (Licença Pixabay)
 * **Fonte:** [Pixel Operator](https://www.dafont.com/pixel-operator.font), de Jayvee Enaguas (CC0)
