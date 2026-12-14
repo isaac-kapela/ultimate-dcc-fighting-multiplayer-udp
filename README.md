@@ -137,6 +137,15 @@ godot --headless --path . -s res://testes/teste_combate.gd
 | `teste_cliente` | O jogo real conectado ao servidor com 40 ms de latência e 5% de perda: predição do lutador local, posição igual à do servidor e movimento suave do adversário. |
 | `teste_combate` | Luta completa pela rede: dano, barra de especial, sons, lutador atordoado seguindo o servidor, projétil do especial e fim por K.O. |
 
+### Medição da confiabilidade
+```bash
+godot --headless --path . -s res://testes/medir_confiabilidade.gd
+```
+Envia 150 mensagens com e sem a camada confiável para cada taxa de perda (0% a 50%) e grava o resultado em
+[`docs/medicoes_confiabilidade.csv`](docs/medicoes_confiabilidade.csv). Com a camada, 100% das mensagens chegaram
+em todas as taxas; sem ela, a entrega caiu para 49,3% com 50% de perda. O custo é o tempo de entrega, que subiu de
+28 ms para 517 ms em média. Os gráficos estão no relatório.
+
 ---
 
 ## 📁 Organização do código
