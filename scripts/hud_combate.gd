@@ -325,6 +325,15 @@ func _on_derrotado(perdedor: FighterBase) -> void:
 
 ## Texto com o jogador vencedor + botão para voltar ao início.
 ## Usa o mesmo "pop" do K.O.!: aparece grande, encolhe com um quique e some o fade.
+## Também chamado pela partida online quando o adversário sai (vitória por desistência).
+func mostrar_fim(numero_vencedor: int) -> void:
+	if _ko_acionado:
+		return
+	_ko_acionado = true
+	Partida.vencedor = numero_vencedor
+	_mostrar_fim(numero_vencedor)
+
+
 func _mostrar_fim(numero_vencedor: int) -> void:
 	var lutador: FighterBase = _lados[numero_vencedor]["lutador"]
 
@@ -345,7 +354,7 @@ func _mostrar_fim(numero_vencedor: int) -> void:
 	_centralizar_pivo(texto)
 	caixa.add_child(texto)
 
-	var botao := _criar_botao_menu("Voltar ao início")
+	var botao := _criar_botao_menu("Voltar à sala" if Rede.em_partida else "Voltar ao início")
 	botao.pressed.connect(_voltar_ao_inicio)
 	caixa.add_child(botao)
 
@@ -399,5 +408,8 @@ func _criar_botao_menu(texto: String) -> Button:
 
 func _voltar_ao_inicio() -> void:
 	Engine.time_scale = 1.0
+	if Rede.em_partida:
+		Rede.sair_da_partida()  # online: volta para a sala, com o mesmo adversário
+		return
 	Partida.reiniciar()
 	GerenciadorCenas.trocar_cena(CENA_MENU)

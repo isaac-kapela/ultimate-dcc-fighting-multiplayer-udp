@@ -36,6 +36,59 @@ Todos os personagens compartilham os movimentos básicos (andar, pular, soco e c
 
 ---
 
+## 🌐 Multiplayer em rede local (UDP)
+
+Dois jogadores em computadores diferentes da mesma rede. Protocolo binário próprio sobre **UDP**,
+com uma camada de confiabilidade implementada no projeto (sem ENet e sem o `MultiplayerAPI` da Godot).
+Especificação completa: [`docs/PROTOCOLO.md`](docs/PROTOCOLO.md).
+
+### Como jogar
+1. Num computador: **Jogar Online → Criar servidor aqui**. O jogo abre um servidor dedicado em segundo plano
+   (o mesmo executável, sem janela) na porta UDP 7777 e mostra os IPs da máquina.
+2. No outro: **Jogar Online**, digitar o IP mostrado e **Conectar**.
+3. Um cria a sala, o outro entra, os dois escolhem o personagem e apertam **PRONTO**.
+4. Na luta, cada um usa os controles do Player 1 (**WASD**, **C** soco, **V** chute, **X** especial).
+   O ping aparece no canto inferior direito.
+
+Firewall: liberar a porta no computador do servidor (`sudo ufw allow 7777/udp` no Linux;
+no Windows, permitir o jogo quando o aviso aparecer).
+
+### Servidor dedicado (sem janela)
+```bash
+# pelo editor/projeto
+godot --headless --path . -- --servidor --porta=7777
+# pelo executável exportado
+./build/ultimate_dcc_fighting_.x86_64 --headless -- --servidor --porta=7777
+# simulando rede ruim, para testar a confiabilidade
+godot --headless --path . -- --servidor --perda=0.2 --latencia=50
+```
+
+### Teste automático
+```bash
+godot --headless --path . --import          # só na primeira vez: registra as classes novas
+godot --headless --path . -s res://testes/teste_rede.gd
+godot --headless --path . -s res://testes/teste_cliente.gd
+godot --headless --path . -s res://testes/teste_combate.gd
+```
+`teste_rede` testa a codificação de todas as mensagens, a entrega confiável de 100 mensagens com 30% de perda e uma
+partida completa contra o servidor (conexão, sala, seleção, input aplicado, desconexão).
+
+`teste_cliente` roda o cliente do jogo de verdade (autoload `Rede`, cena da luta, predição e interpolação) contra o
+servidor com 40 ms de latência e 5% de perda: confere que o lutador local anda na hora, que a posição bate com a do
+servidor, que o adversário se move sem tremer e que a desistência do outro jogador encerra a partida.
+
+`teste_combate` testa a luta pela rede: socos tirando vida do adversário, especial enchendo, sons chegando por `EVENT`,
+o lutador local seguindo o servidor enquanto está atordoado, o projétil do especial aparecendo na tela e o fim por K.O.
+
+### Organização do código
+| Papel | Arquivos |
+|---|---|
+| Protocolo e servidor | `scripts/rede/protocolo.gd`, `scripts/rede/sessao_udp.gd`, `scripts/rede/transporte_udp.gd`, `scripts/servidor/` |
+| Cliente Godot | `scripts/rede/gerenciador_rede.gd` (autoload `Rede`), `scripts/rede/cliente_partida.gd` (predição e interpolação), `scripts/ui/rede/` e `scenes/rede/` (telas) |
+| Gameplay | `scripts/entrada/` (input separado das ações), `scripts/fighter.gd` (modos LOCAL, SERVIDOR, PREDITO, MARIONETE), `scripts/main_game.gd` |
+
+---
+
 ## 👥 Equipe
 
 Nina Aguiar · Gustavo Bersan · Ítalo Fagundes · Arthur Marques

@@ -24,6 +24,9 @@ const MUSICAS_POR_CENA := {
 	"res://scenes/ui/instrucoes.tscn": MUSICA_MENU,
 	"res://scenes/ui/creditos.tscn": MUSICA_MENU,
 	"res://scenes/ui/selecao_personagem.tscn": MUSICA_MENU,
+	"res://scenes/rede/tela_conexao.tscn": MUSICA_MENU,
+	"res://scenes/rede/tela_salas.tscn": MUSICA_MENU,
+	"res://scenes/rede/tela_sala.tscn": MUSICA_MENU,
 }
 
 var em_transicao := false

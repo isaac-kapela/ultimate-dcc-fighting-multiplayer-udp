@@ -13,6 +13,9 @@ func _ready():
 
 func _physics_process(delta):
 	position.x += speed * direction * delta
+	# o servidor dedicado não tem tela, então o VisibleOnScreenNotifier2D não basta
+	if position.x < -200.0 or position.x > 1600.0:
+		queue_free()
 
 func setup(dir: float, owner_node: Node2D, custom_damage: float):
 	direction = sign(dir)
